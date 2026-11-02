@@ -5,6 +5,7 @@ package-lock.json
 session.json
 session.b64.txt
 data.json
+USERS_JSON.json
 
 # Ảnh chụp debug
 verify.png

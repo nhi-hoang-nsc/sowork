@@ -12,8 +12,25 @@ on:
     #
     # Mỗi lượt trước tiên KIỂM TRA đã online chưa:
     #   - Đang online (một ca khác đang giữ) -> thoát ngay, không đá phiên, không tốn thời gian.
-    #   - Chưa online -> mới thật sự giữ phiên (RUN_MINUTES); cron ~15' sẽ nối tiếp khi hết ca.
+    #   - Chưa online -> mới thật sự giữ phiên (RUN_MINUTES).
+    #
+    # NỐI CA: cron của GitHub hay bỏ lượt (thực tế hở 1–3 tiếng), nên khi hết ca bình thường
+    # job tự dispatch ca kế (handoff=1). Cron chỉ còn là dự phòng: mở ca đầu tuần + cứu khi ca lỗi.
   workflow_dispatch: # Cho phép bấm chạy thủ công
+    inputs:
+      handoff:
+        description: 'Ca nối tiếp (bỏ qua precheck online) — do job tự gọi'
+        required: false
+        default: '0'
+
+# Chỉ 1 ca chạy tại 1 thời điểm -> cron & ca nối không mở 2 phiên đá nhau; ca mới chờ ca cũ xong rồi chạy ngay.
+concurrency:
+  group: sowork-keepalive
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: write # để dispatch ca kế
 
 jobs:
   keep-alive:
@@ -29,6 +46,8 @@ jobs:
 
     - name: Kiểm tra đã online chưa (nhanh, không cần trình duyệt)
       id: precheck
+      # Ca nối: presence của ca cũ có thể còn báo ONLINE vài phút -> bỏ qua precheck.
+      if: inputs.handoff != '1'
       env:
         SOWORK_SESSION: ${{ secrets.SOWORK_SESSION }}
       run: |
@@ -48,9 +67,23 @@ jobs:
         SOWORK_SESSION: ${{ secrets.SOWORK_SESSION }}
         SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
         SLACK_USER_ID: ${{ secrets.SLACK_USER_ID }}
-        RUN_MINUTES: '340'   # giữ ~5h40m; khi hết ca, lượt cron kế (≤15 phút sau) nối tiếp
+        RUN_MINUTES: '340'   # giữ ~5h40m; hết ca thì tự dispatch ca kế (bước dưới)
         CONTINUOUS: '1'      # giữ Online 24h T2–T6; chỉ tự dừng khi sang cuối tuần (giờ VN)
       run: node keepalive.js
+
+    - name: Nối ca tiếp theo (handoff)
+      if: success()
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: |
+        # keepalive.js chỉ tạo handoff.flag khi hết ca bình thường (không cuối tuần/nhường phiên/lỗi).
+        if [ ! -f handoff.flag ]; then echo "Khong noi ca."; exit 0; fi
+        curl -sS -f -X POST \
+          -H "Authorization: Bearer $GH_TOKEN" \
+          -H "Accept: application/vnd.github+json" \
+          "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/sowork.yml/dispatches" \
+          -d "{\"ref\":\"$GITHUB_REF_NAME\",\"inputs\":{\"handoff\":\"1\"}}"
+        echo "Da dispatch ca ke (handoff=1)."
 
     - name: Lưu ảnh chụp lỗi (nếu có)
       if: failure()

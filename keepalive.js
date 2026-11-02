@@ -187,6 +187,7 @@ async function isPresent(idToken, userId) {
     const deadline = Date.now() + RUN_MINUTES * 60 * 1000;
     let tick = 0;
     let online = true; // trạng thái presence gần nhất
+    let weekendStop = false;
     while (Date.now() < deadline) {
       const now = vnNow();
       if (CONTINUOUS) {
@@ -194,6 +195,7 @@ async function isPresent(idToken, userId) {
         const day = now.getDay();
         if (day === 6 || day === 0) {
           console.log('[STOP] Cuoi tuan (VN) -> off.');
+          weekendStop = true;
           break;
         }
       } else {
@@ -266,6 +268,12 @@ async function isPresent(idToken, userId) {
       }
     }
     console.log('Ket thuc phien giu Online.');
+    // Hết ca bình thường (không phải cuối tuần/nhường phiên/lỗi) -> đánh dấu để workflow tự dispatch ca kế,
+    // vì cron của GitHub hay bỏ lượt (thực tế hở 1–3 tiếng giữa các ca).
+    if (CONTINUOUS && !weekendStop) {
+      fs.writeFileSync('handoff.flag', new Date().toISOString());
+      console.log('[HANDOFF] Da danh dau noi ca tiep theo.');
+    }
     await notifySlack(`🏁 *SoWork keepalive*: THOÁT session — kết thúc ca lúc ${vnClock()} (VN).`);
   } catch (error) {
     console.error('Loi:', error.message || error);
